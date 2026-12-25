@@ -11,7 +11,18 @@ class EditHistory < ApplicationRecord
     blip: "Blip",
   }.freeze
 
+  def serializable_hash(*)
+    EditHistoryBlueprint.render_as_hash(self).as_json
+  end
+
   module SearchMethods
+    # Edits of destroyed forum posts are admin-only, since their category is no longer known.
+    def visible(user)
+      return all if user.is_admin?
+      forum_post = ForumPost.visible(user).where("forum_posts.id = edit_histories.versionable_id")
+      where.not(versionable_type: "ForumPost").or(where(forum_post.arel.exists))
+    end
+
     def search(params)
       q = super
 

@@ -55,8 +55,8 @@ class Note < ApplicationRecord
   end
 
   module ApiMethods
-    def method_attributes
-      super + [:creator_name]
+    def serializable_hash(*)
+      NoteBlueprint.render_as_hash(self).as_json
     end
   end
 
@@ -88,6 +88,7 @@ class Note < ApplicationRecord
 
   def note_within_image
     return false unless post.present?
+    return false if [x, y, width, height].any?(&:nil?) # reported by the presence validation
     if x < 0 || y < 0 || (x > post.image_width) || (y > post.image_height) || width < 0 || height < 0 || (x + width > post.image_width) || (y + height > post.image_height)
       self.errors.add(:note, "must be inside the image")
       return false

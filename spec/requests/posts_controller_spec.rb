@@ -98,12 +98,14 @@ RSpec.describe PostsController do
         expect(titles).to contain_exactly("some character (some copyright) created by some artist", "##{Post.minimum(:id)}")
       end
 
-      it "loads tag categories in one batch instead of once per post" do
+      it "loads tag categories and implications in one batch each instead of once per post" do
+        create(:species_tag, name: "fox")
         create_list(:post, 3, tag_string: "fox wolf")
         queries = []
-        callback = ->(*, payload) { queries << payload[:sql] if payload[:sql].include?(%(FROM "tags")) }
+        callback = ->(*, payload) { queries << payload[:sql] if payload[:sql].match?(/FROM "(tags|tag_implications)"/) }
         ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { get posts_path(format: :atom) }
-        expect(queries.size).to be <= 1
+        expect(queries.grep(/"tags"/).size).to be <= 1
+        expect(queries.grep(/"tag_implications"/).size).to eq(1)
       end
     end
 
@@ -275,6 +277,24 @@ RSpec.describe PostsController do
     it "returns 200 for an existing post" do
       get post_path(post)
       expect(response).to have_http_status(:ok)
+    end
+
+    it "describes the post in the title and meta description" do
+      create(:tag, name: "title_hero", category: TagCategory::MAPPING["character"])
+      create(:tag, name: "title_fox", category: TagCategory::MAPPING["species"])
+      tagged = create(:post, tag_string: "title_hero title_fox")
+      get post_path(tagged)
+      page = Nokogiri::HTML(response.body)
+      expect(page.at_css("head > title").text).to eq("title hero - ##{tagged.id} - #{Danbooru.config.app_name}")
+      expect(page.at_css('meta[name="description"]')["content"]).to end_with(" image of title fox")
+    end
+
+    it "does not repeat the ID in the title when there are no tags to name" do
+      post = create(:post, tag_string: "title_plain")
+      get post_path(post)
+      page = Nokogiri::HTML(response.body)
+      expect(page.at_css("head > title").text).to eq("##{post.id} - #{Danbooru.config.app_name}")
+      expect(page.at_css('meta[name="description"]')["content"]).to end_with(" image")
     end
 
     it "returns a JSON body containing the post id" do
@@ -700,6 +720,20 @@ RSpec.describe PostsController do
         expect(response.parsed_body).to include("id" => post.id)
       end
 
+      it "returns 422 with the errors as JSON when the update is rejected" do
+        put post_path(post, format: :json), params: { post: { rating: "x" } }
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body["errors"]).to include("rating")
+        expect(post.reload.rating).not_to eq("x")
+      end
+
+      it "returns the post as JSON when it was saved but a metatag failed" do
+        allow_any_instance_of(Post).to receive(:apply_post_metatags) { |record| record.errors.add(:base, "pool is full") } # rubocop:disable RSpec/AnyInstance
+        put post_path(post, format: :json), params: valid_params
+        expect(response).to have_http_status(:ok)
+        expect(post.reload.source).to eq("https://example.com")
+      end
+
       it "enqueues a tag vandalism check when tags change" do
         expect { put post_path(post), params: { post: { tag_string: "tagme" } } }
           .to enqueue_sidekiq_job(PostTagVandalismCheckJob)
@@ -899,6 +933,14 @@ RSpec.describe PostsController do
 
     context "as a member" do
       before { sign_in_as create(:user) }
+
+      it "returns 422 with the errors as JSON when the update is rejected" do
+        path = mark_as_translated_post_path(post, format: :json)
+        allow(Danbooru.config.custom_configuration).to receive(:max_tags_per_post).and_return(0)
+        put path, params: { post: { translated: "1" } }
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body["errors"]).to include("tag_string")
+      end
 
       it "redirects to the post page after marking as translated" do
         put mark_as_translated_post_path(post), params: { post: { translated: "1" } }

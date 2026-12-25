@@ -20,7 +20,15 @@ class UploadWhitelist < ApplicationRecord
     Cache.delete("upload_whitelist")
   end
 
+  def serializable_hash(*)
+    UploadWhitelistBlueprint.render_as_hash(self).as_json
+  end
+
   module SearchMethods
+    def visible(user)
+      user.is_staff? ? all : where(hidden: false)
+    end
+
     def default_order
       order("upload_whitelists.note")
     end

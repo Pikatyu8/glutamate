@@ -11,4 +11,9 @@ class ArtistBlueprint < Blueprinter::Base
   view :with_domains do
     field :domains
   end
+
+  # Used inside ArtistUrlBlueprint
+  view :nested do
+    excludes :urls, :notes
+  end
 end
